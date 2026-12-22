@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}Power BI Business Intelligence Center{% endblock %}
+{% block content %}
+<header class="page-head powerbi-hero">
+  <span class="tag">DUKAANIQ · ANALYTICS WORKSPACE</span>
+  <h2>POWER BI BUSINESS INTELLIGENCE CENTER</h2>
+  <p>Connect your business data, build interactive dashboards, and discover powerful business insights.</p>
+  <div class="powerbi-hero-actions">
+    <a class="btn" href="{{ url_for('powerbi_setup_guide') }}">⇩ Download setup guide</a>
+    <a class="btn secondary" href="{{ url_for('dashboard') }}">← Back to dashboard</a>
+  </div>
+</header>
+
+<section class="card powerbi-security-note">
+  <span class="security-icon" aria-hidden="true">⌑</span>
+  <div><h3>Shop data stays private</h3>
+    <p>Every DukaanIQ record is associated with a shop owner. Do not publish a dataset containing other shops' records to a shared workspace. Use a shop-specific, read-only MySQL account/view or enforce verified user-based row-level security before sharing.</p>
+  </div>
+</section>
+
+<section class="powerbi-progress card">
+  <div><h3>Your setup progress</h3><p class="sub">Mark each completed step. Progress is saved in this browser.</p></div>
+  <div class="progress-track"><span id="guideProgressBar"></span></div>
+  <strong id="guideProgressText">0 of 8 steps</strong>
+</section>
+
+<label class="powerbi-search">Search this guide
+  <input id="guideSearch" type="search" placeholder="Search setup, DAX, relationships or troubleshooting">
+</label>
+<p id="guideSearchStatus" class="sub" aria-live="polite"></p>
+
+<div class="powerbi-sections" id="guideSections">
+  <details class="card guide-section" id="section-connect" open>
+    <summary><span class="section-letter">A</span><span><strong>Connect MySQL to Power BI</strong><small>Prerequisites and connection steps</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content">
+      <p>Install Power BI Desktop and a compatible 64-bit MySQL connector/ODBC driver on Windows. Confirm that MySQL is running, the firewall allows your trusted workstation, and a least-privilege read-only account can access the approved shop-scoped dataset. Never publish root credentials in a report.</p>
+      <ol class="guide-steps">
+        <li><span>1</span>Open Power BI Desktop.</li><li><span>2</span>Select <b>Home → Get data</b>.</li>
+        <li><span>3</span>Choose <b>MySQL database</b> (or the approved MySQL ODBC source).</li>
+        <li><span>4</span>Enter the server host and port, for example <code>127.0.0.1:3306</code>.</li>
+        <li><span>5</span>Enter the database name <code>dukaaniq_db</code>.</li>
+        <li><span>6</span>Authenticate with the dedicated, least-privilege MySQL account.</li>
+        <li><span>7</span>Select only the approved tables or shop-filtered views.</li>
+        <li><span>8</span>Choose <b>Load</b> (or Transform Data to review types and relationships first).</li>
+      </ol>
+      <p class="note">For remote MySQL, require TLS, a private network/VPN, and firewall allowlisting. Power BI cloud refresh may require an on-premises data gateway.</p>
+      <label class="progress-check"><input type="checkbox" data-progress="connect"> I connected to the approved MySQL source</label>
+    </div>
+  </details>
+
+  <details class="card guide-section" id="section-model">
+    <summary><span class="section-letter">B</span><span><strong>Recommended tables &amp; secure data model</strong><small>Schema relationships and tenant isolation</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content">
+      <div class="info-grid">
+        <article><b>users</b><p>Shop owner identity and email; never import password hashes.</p></article>
+        <article><b>shops</b><p>Shop profile, linked to one owner by <code>user_id</code>.</p></article>
+        <article><b>products</b><p>Catalog, prices, and category key; owner scoped by <code>user_id</code>.</p></article>
+        <article><b>customers</b><p>Customer details, owner scoped by <code>user_id</code>.</p></article>
+        <article><b>orders</b><p>Order date, status, customer and owner keys.</p></article>
+        <article><b>order_items</b><p>Order lines with quantity and price snapshots; linked to orders/products.</p></article>
+        <article><b>inventory</b><p>Current stock and minimum stock; owner and product keys.</p></article>
+        <article><b>expenses</b><p>Operating expenses, owner scoped and dated.</p></article>
+      </div>
+      <h4>Relationships to verify in Model view</h4>
+      <ul class="relationship-list">
+        <li><code>users[user_id]</code> → <code>shops[user_id]</code>, <code>products[user_id]</code>, <code>customers[user_id]</code>, <code>orders[user_id]</code>, <code>inventory[user_id]</code>, <code>expenses[user_id]</code> (one-to-many; owner dimension filters each tenant table).</li>
+        <li><code>customers[customer_id]</code> → <code>orders[customer_id]</code> and <code>orders[order_id]</code> → <code>order_items[order_id]</code> (one-to-many).</li>
+        <li><code>products[product_id]</code> → <code>order_items[product_id]</code> and <code>products[product_id]</code> → <code>inventory[product_id]</code> (one-to-many / one-to-one).</li>
+        <li>Import <code>categories</code> as a shared lookup and connect to <code>products[category_id]</code>. Use single-direction filtering where possible; avoid ambiguous bidirectional paths.</li>
+      </ul>
+      <div class="alert warn">Tenant security: safest is a separate read-only MySQL account and shop-filtered views/database per shop. For a shared dataset, establish a trusted identity-to-user_id mapping, propagate an RLS role from that owner dimension to every fact, test as each role, and disable unauthorized Build/export access. A report slicer is not security. Do not load private records into an unsecured shared model.</div>
+      <label class="progress-check"><input type="checkbox" data-progress="model"> I verified the model and tenant access controls</label>
+    </div>
+  </details>
+
+  <details class="card guide-section" id="section-dax">
+    <summary><span class="section-letter">C</span><span><strong>DAX measures</strong><small>Measures match DukaanIQ table and column names</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content">
+      <p>These measures use the existing <code>order_items</code>, <code>orders</code>, and <code>expenses</code> columns. Create them in Power BI's Modeling → New measure. The order status filter follows the model relationship from orders to order items.</p>
+      {% set measures = [
+        ("Total Revenue", "Total Revenue =\nCALCULATE(\n    SUMX(order_items, order_items[quantity] * order_items[selling_price]),\n    orders[status] = \"Completed\"\n)"),
+        ("Total Profit (gross)", "Total Profit =\nCALCULATE(\n    SUMX(order_items, order_items[quantity] * (order_items[selling_price] - order_items[purchase_price])),\n    orders[status] = \"Completed\"\n)"),
+        ("Total Expenses", "Total Expenses =\nSUM(expenses[amount])"),
+        ("Net Profit", "Net Profit =\n[Total Profit] - [Total Expenses]"),
+        ("Total Orders", "Total Orders =\nCALCULATE(\n    DISTINCTCOUNT(orders[order_id]),\n    orders[status] = \"Completed\"\n)"),
+        ("Total Customers", "Total Customers =\nCALCULATE(\n    DISTINCTCOUNT(orders[customer_id]),\n    orders[status] = \"Completed\"\n)"),
+        ("Average Order Value", "Average Order Value =\nDIVIDE([Total Revenue], [Total Orders], 0)"),
+        ("Profit Margin", "Profit Margin =\nDIVIDE([Net Profit], [Total Revenue], 0)")
+      ] %}
+      <div class="dax-list">
+        {% for title, formula in measures %}
+        <article class="dax-card">
+          <div class="section-title-row"><h4>{{ title }}</h4><button type="button" class="btn ghost small copy-dax" data-copy="{{ formula|e }}">Copy DAX</button></div>
+          <pre><code>{{ formula }}</code></pre>
+        </article>
+        {% endfor %}
+      </div>
+      <p class="note">Format revenue, profit, and expenses as currency; format Profit Margin as a percentage. Add a calendar table and relate it separately to <code>orders[order_date]</code> and <code>expenses[expense_date]</code> for date slicers.</p>
+      <label class="progress-check"><input type="checkbox" data-progress="dax"> I added and validated the measures</label>
+    </div>
+  </details>
+
+  <details class="card guide-section" id="section-tutorial">
+    <summary><span class="section-letter">D</span><span><strong>Dashboard design tutorial</strong><small>Build a polished, interactive report</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content">
+      <ol class="tutorial-list">
+        <li><b>KPI cards</b><span>Add Card visuals for Total Revenue, Total Profit, Total Expenses, Net Profit, Total Orders, Total Customers, Average Order Value, and Profit Margin.</span></li>
+        <li><b>Monthly sales line chart</b><span>Use the calendar month on the X-axis with Total Revenue and Total Profit as values.</span></li>
+        <li><b>Category-wise sales bar chart</b><span>Use <code>categories[category_name]</code> and Total Revenue; sort descending.</span></li>
+        <li><b>Profit analysis</b><span>Compare Total Profit and Net Profit by month or category. Keep operating expenses distinct from cost of goods sold.</span></li>
+        <li><b>Customer analysis</b><span>Show active customers, customer registrations, and repeat purchasing with appropriate date context.</span></li>
+        <li><b>Inventory analysis</b><span>Use product name, stock quantity, and minimum stock; conditionally format out-of-stock and low-stock values.</span></li>
+        <li><b>Date slicers</b><span>Use calendar date, month, and year fields; connect the calendar to order and expense date columns.</span></li>
+        <li><b>Interactive filters</b><span>Add category and shop-safe slicers. Test interactions, cross-filtering, and RLS with a least-privilege test account.</span></li>
+      </ol>
+      <label class="progress-check"><input type="checkbox" data-progress="tutorial"> I built and checked the report visuals</label>
+    </div>
+  </details>
+
+  <details class="card guide-section" id="section-preview">
+    <summary><span class="section-letter">E</span><span><strong>Power BI dashboard preview</strong><small>Illustrative layout only — not business results</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content">
+      <div class="preview-label">DESIGN PREVIEW · SAMPLE SHAPES ONLY · NOT CONNECTED TO YOUR BUSINESS DATA</div>
+      <div class="preview-dashboard">
+        <div class="preview-top"><span>BUSINESS OVERVIEW</span><span>Selected period ▾</span></div>
+        <div class="preview-kpis"><div>Total Revenue<strong>₹ —</strong></div><div>Net Profit<strong>₹ —</strong></div><div>Orders<strong>—</strong></div><div>Customers<strong>—</strong></div></div>
+        <div class="preview-charts">
+          <div class="preview-chart"><b>Revenue trend · illustrative</b><div class="preview-line"><i></i><i></i><i></i><i></i><i></i><i></i></div><small>Jan　　 Feb　　 Mar　　 Apr　　 May</small></div>
+          <div class="preview-chart"><b>Category mix · illustrative</b><div class="preview-bars"><i></i><i></i><i></i><i></i><i></i></div><small>Example visual proportions only</small></div>
+        </div>
+      </div>
+      <label class="progress-check"><input type="checkbox" data-progress="preview"> I reviewed the suggested layout</label>
+    </div>
+  </details>
+
+  <details class="card guide-section" id="section-help">
+    <summary><span class="section-letter">F</span><span><strong>Power BI help center</strong><small>Installation, refresh, troubleshooting and design</small></span><span class="summary-chevron">＋</span></summary>
+    <div class="guide-content help-grid">
+      <article><h4>Installation</h4><p>Install the current Power BI Desktop for Windows and the supported 64-bit MySQL connector/ODBC driver. Match connector architecture to Power BI and restart Desktop after installation.</p></article>
+      <article><h4>MySQL connection troubleshooting</h4><p>Check server/port, network reachability, database name, user grants, connector version, TLS configuration, and whether the driver is 64-bit. Never solve a connection error by granting global access.</p></article>
+      <article><h4>Refresh data</h4><p>Use Home → Refresh in Desktop. For scheduled service refresh, configure a gateway with the same secure source settings and credentials; test refresh after publishing.</p></article>
+      <article><h4>Common errors</h4><p><b>Driver missing:</b> install the matching driver. <b>Access denied:</b> verify least-privilege grants. <b>Wrong totals:</b> check relationships, Completed status filter, line-level price snapshots, and duplicate paths.</p></article>
+      <article><h4>DAX checks</h4><p>Confirm the exact table/column spelling and relationship direction. Use <code>DIVIDE()</code> for zero-safe ratios and validate a measure against a known shop-scoped DukaanIQ report.</p></article>
+      <article><h4>Design recommendations</h4><p>Use consistent currency formats, restrained color, clear date context, descriptive titles, accessible contrast, and a visible refresh timestamp. Avoid showing customer contact details unnecessarily.</p></article>
+      <label class="progress-check"><input type="checkbox" data-progress="help"> I completed the refresh and access checks</label>
+    </div>
+  </details>
+</div>
+<div id="guideToast" class="guide-toast" role="status" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/powerbi.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Customer Analytics{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Customer Management</h2>
+  <p>Add customers and view RFM segmentation computed from completed orders. Reference date: <span id="refDate">—</span>.</p>
+</div>
+
+<div id="custMsg"></div>
+
+<div class="card" style="margin-bottom:24px">
+  <h3>Add New Customer</h3>
+  <p class="sub">Enter a customer who buys from your shop.</p>
+  <form id="addCustomerForm" class="form-grid">
+    <div class="field">
+      <label for="cName">Customer Name <span style="color:var(--red-text);font-size:12px">*</span></label>
+      <input type="text" id="cName" name="full_name" required placeholder="e.g. Aarav Sharma">
+    </div>
+    <div class="field">
+      <label for="cEmail">Email (optional)</label>
+      <input type="email" id="cEmail" name="email" placeholder="you@example.com">
+    </div>
+    <div class="field">
+      <label for="cPhone">Phone (optional)</label>
+      <input type="tel" id="cPhone" name="phone" placeholder="9876543210">
+    </div>
+    <div class="field">
+      <label for="cCity">City</label>
+      <input type="text" id="cCity" name="city" placeholder="e.g. Delhi">
+    </div>
+    <div class="field">
+      <label for="cRegion">Region</label>
+      <select id="cRegion" name="region">
+        <option value="North">North</option>
+        <option value="South">South</option>
+        <option value="East">East</option>
+        <option value="West">West</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="cRegistered">Registration Date</label>
+      <input type="date" id="cRegistered" name="registered_on" required value="{{ today }}">
+    </div>
+    <div class="field full" style="margin-top:8px">
+      <button class="btn" type="submit">Add Customer</button>
+    </div>
+  </form>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Customers by Segment</h3>
+    <div style="height:290px"><canvas id="segmentChart"></canvas></div>
+  </div>
+  <div class="card">
+    <h3>Revenue by Segment</h3>
+    <div style="height:290px"><canvas id="segmentRevenueChart"></canvas></div>
+  </div>
+</div>
+
+<div class="card filters" style="margin-bottom:16px">
+  <label>Segment
+    <select id="segFilter"><option value="">All segments</option></select>
+  </label>
+  <label style="flex:1;min-width:200px">Search customer
+    <input type="text" id="custSearch" placeholder="Name or city…">
+  </label>
+</div>
+
+<div class="card">
+  <h3>Customer RFM Details</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Customer</th><th>City</th><th class="num">Recency (days)</th><th class="num">Frequency</th>
+            <th class="num">Monetary</th><th class="num">Avg Purchase</th><th>Last Purchase</th><th>RFM</th><th>Segment</th></tr>
+      </thead>
+      <tbody id="custBody"></tbody>
+    </table>
+  </div>
+  <p class="note">Segments: <b>Champions</b> (top R/F/M, recent), <b>Loyal</b> (frequent, recent), <b>New</b> (≤2 orders, recent),
+  <b>At-Risk</b> (was frequent, inactive 90+ days), <b>Lost</b> (inactive 150+ days), otherwise <b>Regular</b>.</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let allCustomers = [];
+const badgeClass = { "Champions": "green", "Loyal": "blue", "New": "blue", "At-Risk": "amber", "Lost": "red", "Regular": "grey" };
+
+function renderTable() {
+  const seg = document.getElementById("segFilter").value;
+  const q = document.getElementById("custSearch").value.trim().toLowerCase();
+  const rows = allCustomers.filter(c =>
+    (!seg || c.segment === seg) &&
+    (!q || c.full_name.toLowerCase().includes(q) || (c.city || "").toLowerCase().includes(q)));
+  document.getElementById("custBody").innerHTML = rows.map(c =>
+    `<tr><td>${c.full_name}</td><td>${c.city}</td><td class="num">${c.recency}</td><td class="num">${c.frequency}</td>
+     <td class="num">${inr(c.monetary)}</td><td class="num">${inr(c.avg_purchase_value)}</td><td>${c.last_purchase}</td>
+     <td>${c.rfm_score}</td><td><span class="badge ${badgeClass[c.segment] || "grey"}">${c.segment}</span></td></tr>`).join("")
+    || `<tr><td colspan="9">No customers match.</td></tr>`;
+}
+
+(async function init() {
+  const data = await api("/api/customers");
+  allCustomers = data.customers;
+  document.getElementById("refDate").textContent = data.reference_date;
+  const sel = document.getElementById("segFilter");
+  data.summary.forEach(s => { const o = document.createElement("option"); o.value = s.segment; o.textContent = s.segment; sel.appendChild(o); });
+
+  makeChart("segmentChart", {
+    type: "doughnut",
+    data: { labels: data.summary.map(s => s.segment),
+      datasets: [{ data: data.summary.map(s => s.customers), backgroundColor: CHART_COLORS, borderWidth: 2 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
+  });
+  makeChart("segmentRevenueChart", {
+    type: "bar",
+    data: { labels: data.summary.map(s => s.segment),
+      datasets: [{ label: "Revenue", data: data.summary.map(s => s.revenue), backgroundColor: "#2f6fed", borderRadius: 6 }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { tooltip: { callbacks: { label: c => " " + inr(c.parsed.y) } }, legend: { display: false } },
+      scales: { y: { ticks: { callback: v => "₹" + (v/1000).toFixed(0) + "k" } } } },
+  });
+
+  document.getElementById("segFilter").addEventListener("change", renderTable);
+  document.getElementById("custSearch").addEventListener("input", renderTable);
+  renderTable();
+
+  // --- Add Customer form ---
+  document.getElementById("addCustomerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    const data = {
+      full_name: fd.get("full_name"),
+      email: fd.get("email") || null,
+      phone: fd.get("phone") || null,
+      city: fd.get("city") || null,
+      region: fd.get("region") || "North",
+      registered_on: fd.get("registered_on"),
+    };
+    if (!data.full_name) {
+      document.getElementById("custMsg").innerHTML = '<div class="flash alert error">Customer name is required.</div>';
+      return;
+    }
+    try {
+      await api("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      document.getElementById("custMsg").innerHTML = '<div class="flash alert ok">Customer added.</div>';
+      form.reset();
+      document.getElementById("cRegistered").value = new Date().toISOString().split("T")[0];
+      // Refresh customer list
+      const resp = await api("/api/customers-list");
+      allCustomers = resp.rows;
+      renderTable();
+    } catch (err) {
+      document.getElementById("custMsg").innerHTML = '<div class="flash alert error">' + err.message + '</div>';
+    }
+  });
+})();
+</script>
+{% endblock %}

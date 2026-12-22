@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Settings</h2>
+  <p>Account, security and system information for this DukaanIQ installation.</p>
+</div>
+
+{% if message %}<div class="alert ok">{{ message }}</div>{% endif %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+
+<div class="grid-2">
+  <div class="card">
+    <h3>My Account</h3>
+    <dl class="kv">
+      <dt>Full name</dt><dd>{{ user.get('user_name', '') }}</dd>
+      <dt>Email</dt><dd>{{ user.get('user_email', '') }}</dd>
+      <dt>Role</dt><dd>Administrator</dd>
+    </dl>
+    <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+    <h3>Change Password</h3>
+    <form method="post" action="{{ url_for('settings_page') }}">
+      <div class="field">
+        <label for="current_password">Current password</label>
+        <input type="password" id="current_password" name="current_password" required>
+      </div>
+      <div class="field">
+        <label for="new_password">New password (min. 8 characters)</label>
+        <input type="password" id="new_password" name="new_password" required minlength="8">
+      </div>
+      <div class="field">
+        <label for="confirm_password">Confirm new password</label>
+        <input type="password" id="confirm_password" name="confirm_password" required minlength="8">
+      </div>
+      <button class="btn" type="submit">Update Password</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>System Information</h3>
+    <dl class="kv">
+      <dt>Application</dt><dd>DukaanIQ — Smart Business Intelligence</dd>
+      <dt>Database engine</dt><dd>{{ info.db_mode }}</dd>
+      <dt>Database</dt><dd>{{ info.db_name }}</dd>
+      <dt>Orders</dt><dd>{{ info.orders }}</dd>
+      <dt>Customers</dt><dd>{{ info.customers }}</dd>
+      <dt>Products</dt><dd>{{ info.products }}</dd>
+      <dt>Sales data range</dt><dd>{{ info.date_range }}</dd>
+      <dt>Password storage</dt><dd>Werkzeug salted hash (never plain text)</dd>
+      <dt>Secrets</dt><dd>Environment variables (see <code>config.py</code>)</dd>
+    </dl>
+    <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+    <h3>Switching to MySQL</h3>
+    <p class="note">This demo runs on SQLite for zero-setup use. For production MySQL:
+    create <code>dukaaniq_db</code> from <code>database/schema.sql</code>, load
+    <code>database/sample_data.sql</code>, run <code>python -m database.seed</code>,
+    then start the app with <code>$env:DUKANIQ_DB="mysql"</code> and your
+    <code>MYSQL_*</code> environment variables. See README.</p>
+  </div>
+</div>
+{% endblock %}

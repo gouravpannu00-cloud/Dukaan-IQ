@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}Sales Analytics{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Sales Management</h2>
+  <p>Record new sales and view performance analytics. All data is scoped to your shop.</p>
+</div>
+
+<div id="saleMsg"></div>
+
+<div class="card" style="margin-bottom:24px">
+  <h3>Record a Sale</h3>
+  <p class="sub">Enter a completed sale. Products and inventory update automatically.</p>
+  <form id="recordSaleForm" class="form-grid">
+    <div class="field">
+      <label for="sCustomer">Customer Name <span style="color:var(--red-text);font-size:12px">*</span></label>
+      <input type="text" id="sCustomer" name="customer_name" required placeholder="e.g. Aarav Sharma">
+    </div>
+    <div class="field">
+      <label for="sPayment">Payment Method</label>
+      <select id="sPayment" name="payment_mode">
+        <option value="Cash">Cash</option>
+        <option value="UPI">UPI</option>
+        <option value="Card">Card</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="sDate">Sale Date</label>
+      <input type="date" id="sDate" name="sale_date" required value="{{ today }}">
+    </div>
+    <div class="field full" id="saleItemsContainer">
+      <div class="sale-item-row" style="display:flex;gap:10px;align-items:flex-end;margin-bottom:8px">
+        <div style="flex:1;min-width:200px">
+          <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Product</label>
+          <select class="sale-product" required>
+            <option value="">Select product</option>
+          </select>
+        </div>
+        <div style="min-width:110px">
+          <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Qty</label>
+          <input type="number" class="sale-qty" min="1" value="1" style="width:100%">
+        </div>
+        <div style="min-width:140px">
+          <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Price (₹)</label>
+          <input type="number" class="sale-price" step="0.01" min="0" style="width:100%">
+        </div>
+        <button type="button" class="btn danger small" onclick="removeSaleItem(this)" style="padding:6px 12px">✕</button>
+      </div>
+      <button type="button" class="btn secondary small" onclick="addSaleItem()" style="margin-top:8px">+ Add Item</button>
+    </div>
+    <div class="field full" style="margin-top:8px">
+      <button class="btn" type="submit">Record Sale</button>
+    </div>
+  </form>
+  <div id="saleItemsHint" style="font-size:12px;color:var(--text-muted);margin-top:6px">Add at least one item.</div>
+</div>
+
+<div class="card filters" style="margin-bottom:16px">
+  <span class="seg" id="periodSeg">
+    <button data-period="daily">Daily</button>
+    <button data-period="weekly">Weekly</button>
+    <button data-period="monthly" class="active">Monthly</button>
+    <button data-period="yearly">Yearly</button>
+  </span>
+  <label>From <input type="date" id="sStart"></label>
+  <label>To <input type="date" id="sEnd"></label>
+  <label>Category <select id="sCategory"><option value="">All</option></select></label>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3 id="seriesTitle">Monthly Revenue vs Profit</h3>
+    <div style="height:310px"><canvas id="seriesChart"></canvas></div>
+  </div>
+  <div class="card">
+    <h3>Top Products in Period</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Product</th><th class="num">Units</th><th class="num">Revenue</th><th class="num">Profit</th></tr></thead>
+        <tbody id="productBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <h3>Period Comparison</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Period</th><th class="num">Orders</th><th class="num">Units</th><th class="num">Revenue</th><th class="num">Profit</th><th class="num">Margin %</th></tr></thead>
+      <tbody id="periodBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card filters" style="margin-bottom:16px">
+  <label style="flex:1;min-width:220px">Search sales records
+    <input type="text" id="qSearch" placeholder="Product, customer or order ID…">
+  </label>
+  <button class="btn" id="qBtn" type="button">Search</button>
+</div>
+
+<div class="card">
+  <h3>Transaction Records <span class="badge blue" id="searchTotals"></span></h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Date</th><th>Order</th><th>Customer</th><th>Product</th><th>Category</th><th class="num">Qty</th><th class="num">Revenue</th><th class="num">Profit</th></tr></thead>
+      <tbody id="searchBody"></tbody>
+    </table>
+  </div>
+  <p class="note" id="searchNote">Showing the most recent 200 matching line items.</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let period = "monthly";
+const periodLabel = { daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly" };
+
+function filters(extra) {
+  return qs(Object.assign({
+    start: document.getElementById("sStart").value,
+    end: document.getElementById("sEnd").value,
+    category: document.getElementById("sCategory").value,
+  }, extra || {}));
+}
+
+async function loadSeries() {
+  const data = await api("/api/sales/series" + filters({ period }));
+  document.getElementById("seriesTitle").textContent = periodLabel[period] + " Revenue vs Profit";
+  makeChart("seriesChart", {
+    type: "bar",
+    data: { labels: data.rows.map(r => r.period),
+      datasets: [
+        { label: "Revenue", data: data.rows.map(r => r.revenue), backgroundColor: "#2f6fed", borderRadius: 5 },
+        { label: "Profit", data: data.rows.map(r => r.profit), backgroundColor: "#178a50", borderRadius: 5 },
+      ]},
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { tooltip: { callbacks: { label: c => " " + c.dataset.label + ": " + inr(c.parsed.y) } } },
+      scales: { y: { ticks: { callback: v => "₹" + (v/1000).toFixed(0) + "k" } },
+                x: { ticks: { maxRotation: 45 } } } },
+  });
+  document.getElementById("periodBody").innerHTML = data.rows.slice().reverse().map(r => {
+    const margin = r.revenue ? (r.profit / r.revenue * 100).toFixed(1) : "0.0";
+    return `<tr><td>${r.period}</td><td class="num">${r.orders}</td><td class="num">${r.units}</td><td class="num">${inr(r.revenue)}</td><td class="num">${inr(r.profit)}</td><td class="num">${margin}%</td></tr>`;
+  }).join("");
+}
+
+async function loadProducts() {
+  const data = await api("/api/sales/product-summary" + filters({}));
+  document.getElementById("productBody").innerHTML = data.rows.map(a =>
+    `<tr><td>${a.product}</td><td class="num">${a.units}</td><td class="num">${inr(a.revenue)}</td><td class="num">${inr(a.profit)}</td></tr>`).join("");
+}
+
+async function loadSearch() {
+  const data = await api("/api/sales/search" + filters({ q: document.getElementById("qSearch").value.trim() }));
+  document.getElementById("searchBody").innerHTML = data.rows.map(r =>
+    `<tr><td>${r.order_date}</td><td>#${r.order_id}</td><td>${r.customer}</td><td>${r.product}</td><td>${r.category}</td><td class="num">${r.quantity}</td><td class="num">${inr(r.revenue)}</td><td class="num">${inr(r.profit)}</td></tr>`).join("")
+    || `<tr><td colspan="8">No records match.</td></tr>`;
+  document.getElementById("searchTotals").textContent =
+    `${data.totals.rows} rows · ${inr(data.totals.revenue)} revenue · ${inr(data.totals.profit)} profit`;
+}
+
+async function refreshAll() { await loadSeries(); await loadProducts(); await loadSearch(); }
+
+(async function init() {
+  const meta = await api("/api/meta");
+  const sel = document.getElementById("sCategory");
+  meta.categories.forEach(c => { const o = document.createElement("option"); o.value = c.category_id; o.textContent = c.category_name; sel.appendChild(o); });
+  document.getElementById("sStart").value = meta.date_min || "";
+  document.getElementById("sEnd").value = meta.date_max || "";
+  document.querySelectorAll("#periodSeg button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#periodSeg button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      period = btn.dataset.period;
+      loadSeries();
+    });
+  });
+  ["sStart", "sEnd", "sCategory"].forEach(id => document.getElementById(id).addEventListener("change", refreshAll));
+  document.getElementById("qBtn").addEventListener("click", loadSearch);
+  document.getElementById("qSearch").addEventListener("keydown", e => { if (e.key === "Enter") loadSearch(); });
+  refreshAll();
+
+  // --- Record Sale form ---
+  let saleProducts = [];
+  const itemsContainer = document.getElementById("saleItemsContainer");
+  const saleHint = document.getElementById("saleItemsHint");
+
+  async function loadSaleProducts() {
+    try {
+      const data = await api("/api/products");
+      saleProducts = data.rows;
+      const opts = saleProducts.map(p => `<option value="${p.product_id}">${esc(p.product_name)} (${inr2(p.selling_price)})</option>`).join("");
+      document.querySelectorAll(".sale-product").forEach(sel => {
+        sel.innerHTML = '<option value="">Select product</option>' + opts;
+      });
+    } catch (e) { /* products may not exist yet */ }
+  }
+
+  function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+  function addSaleItem() {
+    const row = document.createElement("div");
+    row.className = "sale-item-row";
+    row.style.cssText = "display:flex;gap:10px;align-items:flex-end;margin-bottom:8px";
+    row.innerHTML = `
+      <div style="flex:1;min-width:200px">
+        <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Product</label>
+        <select class="sale-product" required>
+          <option value="">Select product</option>
+          ${saleProducts.map(p => `<option value="${p.product_id}">${esc(p.product_name)} (${inr2(p.selling_price)})</option>`).join("")}
+        </select>
+      </div>
+      <div style="min-width:110px">
+        <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Qty</label>
+        <input type="number" class="sale-qty" min="1" value="1" style="width:100%">
+      </div>
+      <div style="min-width:140px">
+        <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px">Price (₹)</label>
+        <input type="number" class="sale-price" step="0.01" min="0" style="width:100%">
+      </div>
+      <button type="button" class="btn danger small" onclick="removeSaleItem(this)" style="padding:6px 12px">✕</button>
+    `;
+    row.querySelector(".sale-product").addEventListener("change", (e) => {
+      const pid = parseInt(e.target.value);
+      const p = saleProducts.find(x => x.product_id === pid);
+      if (p) {
+        row.querySelector(".sale-price").value = p.selling_price.toFixed(2);
+      }
+    });
+    itemsContainer.insertBefore(row, itemsContainer.lastElementChild);
+    saleHint.textContent = "";
+  }
+
+  window.removeSaleItem = function(btn) {
+    btn.closest(".sale-item-row").remove();
+    if (itemsContainer.querySelectorAll(".sale-item-row").length === 0) {
+      saleHint.textContent = "Add at least one item.";
+    }
+  };
+
+  document.getElementById("recordSaleForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    const customerName = fd.get("customer_name");
+    const paymentMode = fd.get("payment_mode");
+    const saleDate = fd.get("sale_date");
+    const rows = itemsContainer.querySelectorAll(".sale-item-row");
+    if (rows.length === 0) {
+      document.getElementById("saleMsg").innerHTML = '<div class="flash alert error">Add at least one item.</div>';
+      return;
+    }
+    const items = [];
+    for (const row of rows) {
+      const pid = row.querySelector(".sale-product").value;
+      const qty = parseInt(row.querySelector(".sale-qty").value || 1);
+      const price = parseFloat(row.querySelector(".sale-price").value || 0);
+      const p = saleProducts.find(x => String(x.product_id) === pid);
+      if (!pid || !qty || !price) continue;
+      items.push({
+        product_id: parseInt(pid),
+        quantity: qty,
+        selling_price: price,
+        purchase_price: p ? p.purchase_price : price * 0.6,
+      });
+    }
+    if (items.length === 0) {
+      document.getElementById("saleMsg").innerHTML = '<div class="flash alert error">All items must have product, qty and price.</div>';
+      return;
+    }
+    try {
+      const res = await api("/api/sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customer_name: customerName, payment_mode: paymentMode, sale_date: saleDate, items }),
+      });
+      document.getElementById("saleMsg").innerHTML = '<div class="flash alert ok">Sale recorded: Order #' + res.order_id + "</div>";
+      form.reset();
+      document.getElementById("sDate").value = new Date().toISOString().split("T")[0];
+      while (itemsContainer.querySelectorAll(".sale-item-row").length > 1) {
+        itemsContainer.querySelector(".sale-item-row").remove();
+      }
+      const firstSel = itemsContainer.querySelector(".sale-product");
+      if (firstSel) firstSel.value = "";
+      itemsContainer.querySelector(".sale-qty").value = "1";
+      itemsContainer.querySelector(".sale-price").value = "";
+      saleHint.textContent = "Add at least one item.";
+      refreshAll();
+    } catch (err) {
+      document.getElementById("saleMsg").innerHTML = '<div class="flash alert error">' + err.message + '</div>';
+    }
+  });
+
+  loadSaleProducts();
+})();
+</script>
+{% endblock %}

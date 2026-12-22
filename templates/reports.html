@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Reports &amp; Export</h2>
+  <p>Download pivot-ready Excel workbooks, transaction CSVs and PDF business reports generated from live database data.</p>
+</div>
+
+<div class="card filters">
+  <label>From <input type="date" id="rStart"></label>
+  <label>To <input type="date" id="rEnd"></label>
+  <label>Category <select id="rCategory"><option value="">All</option></select></label>
+  <label>Month (for monthly report)
+    <select id="rMonth">
+      {% for m in months %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+    </select>
+  </label>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Excel Sales Report (.xlsx)</h3>
+    <p class="sub">Three sheets — Transactions (with filters &amp; autofilter), Monthly Summary and Category Summary. Opens directly in Excel / Power BI.</p>
+    <a class="btn" id="excelBtn" href="#" download>⇩ Download Excel Report</a>
+  </div>
+  <div class="card">
+    <h3>Transaction Data (.csv)</h3>
+    <p class="sub">Filtered line-item export for pivot tables or ad-hoc analysis.</p>
+    <a class="btn" id="csvBtn" href="#" download>⇩ Download CSV</a>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Business Report (PDF)</h3>
+    <p class="sub">All-time KPIs, profit margin and Top 10 products — ready to print or share.</p>
+    <a class="btn" href="{{ url_for('export_business_pdf') }}" download>⇩ Download Business PDF</a>
+  </div>
+  <div class="card">
+    <h3>Monthly Performance Report (PDF)</h3>
+    <p class="sub">Revenue, profit and transactions for the selected month.</p>
+    <a class="btn" id="monthlyBtn" href="#" download>⇩ Download Monthly PDF</a>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Power BI</h3>
+  <p class="note">Connect Microsoft Power BI Desktop to the same MySQL database (<code>dukaaniq_db</code>) and reuse these measures.
+  A step-by-step guide with DAX measures and suggested visuals is in <code>powerbi/POWER_BI_GUIDE.md</code>.</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function refreshLinks() {
+  const base = qs({
+    start: document.getElementById("rStart").value,
+    end: document.getElementById("rEnd").value,
+    category: document.getElementById("rCategory").value,
+  });
+  document.getElementById("excelBtn").href = "/api/export/excel" + base;
+  document.getElementById("csvBtn").href = "/api/export/transactions.csv" + base;
+  document.getElementById("monthlyBtn").href = "/api/export/monthly-pdf?month=" + document.getElementById("rMonth").value;
+}
+
+(async function init() {
+  const meta = await api("/api/meta");
+  const sel = document.getElementById("rCategory");
+  meta.categories.forEach(c => { const o = document.createElement("option"); o.value = c.category_id; o.textContent = c.category_name; sel.appendChild(o); });
+  document.getElementById("rStart").value = meta.date_min || "";
+  document.getElementById("rEnd").value = meta.date_max || "";
+  document.querySelectorAll("input, select").forEach(el => el.addEventListener("change", refreshLinks));
+  refreshLinks();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}My Shop{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>My Shop</h2>
+  <p>Manage your shop identity and profile information.</p>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, message in messages %}
+      <div class="flash alert {{ 'ok' if category=='success' else 'error' if category=='danger' else 'info' }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+{% endwith %}
+
+{% if error %}<div class="flash alert error">{{ error }}</div>{% endif %}
+{% if message %}<div class="flash alert ok">{{ message }}</div>{% endif %}
+
+<div class="card" style="max-width:700px">
+  <h3>Shop Identity</h3>
+  <p class="sub">Your shop name appears at the top of your dashboard and on reports.</p>
+  <form method="post" action="{{ url_for('my_shop') }}" enctype="multipart/form-data">
+    <div class="form-grid">
+      <div class="field full">
+        <label for="shop_name">Shop Name <span style="color:var(--red-text);font-size:12px">*</span></label>
+        <input type="text" id="shop_name" name="shop_name" required value="{{ shop.shop_name }}">
+      </div>
+      <div class="field">
+        <label for="shop_category">Shop Category</label>
+        <input type="text" id="shop_category" name="shop_category" placeholder="e.g. Electronics" value="{{ shop.shop_category or '' }}">
+      </div>
+      <div class="field">
+        <label for="shop_location">Shop Location</label>
+        <input type="text" id="shop_location" name="shop_location" placeholder="e.g. Delhi" value="{{ shop.shop_location or '' }}">
+      </div>
+      <div class="field">
+        <label for="contact_number">Contact Number</label>
+        <input type="tel" id="contact_number" name="contact_number" placeholder="e.g. 9876543210" value="{{ shop.contact_number or '' }}">
+      </div>
+      <div class="field full">
+        <label for="description">Business Description</label>
+        <textarea id="description" name="description" rows="3">{{ shop.description or '' }}</textarea>
+      </div>
+      <div class="field full">
+        <label for="logo">Shop Logo (optional)</label>
+        <input type="file" id="logo" name="logo" accept="image/*">
+        <p style="font-size:12px;color:var(--text-muted);margin-top:4px">PNG, JPG, GIF, WebP. Max 2 MB.</p>
+        {% if shop.logo_path %}
+          <img src="{{ url_for('static', filename=shop.logo_path) }}" alt="Current logo" style="margin-top:8px;border:1px solid var(--line);border-radius:8px;width:120px;height:120px;object-fit:cover">
+        {% endif %}
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn" type="submit">Update Shop Profile</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

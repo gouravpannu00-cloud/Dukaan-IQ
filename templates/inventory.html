@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Inventory{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Inventory Management</h2>
+  <p>Live stock levels with automatic low-stock alerts. Use + / − to adjust stock (e.g. after a delivery or recount).</p>
+</div>
+
+<div id="invAlert"></div>
+<div class="kpi-grid" id="invKpis"></div>
+
+<div class="card filters" style="margin-bottom:16px">
+  <label>Status
+    <select id="statusFilter">
+      <option value="">All statuses</option>
+      <option>In Stock</option><option>Low Stock</option><option>Out of Stock</option>
+    </select>
+  </label>
+  <label style="flex:1;min-width:200px">Search product
+    <input type="text" id="invSearch" placeholder="Product or category…">
+  </label>
+</div>
+
+<div class="card">
+  <h3>Stock Level</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Product</th><th>Category</th><th class="num">Stock</th><th class="num">Min Level</th>
+            <th class="num">Purchase ₹</th><th class="num">Selling ₹</th><th class="num">Units Sold</th>
+            <th class="num">Stock Value</th><th>Status</th><th>Adjust</th></tr>
+      </thead>
+      <tbody id="invBody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let invRows = [];
+const badgeFor = s => s === "Out of Stock" ? "red" : s === "Low Stock" ? "amber" : "green";
+
+function renderTable() {
+  const status = document.getElementById("statusFilter").value;
+  const q = document.getElementById("invSearch").value.trim().toLowerCase();
+  const rows = invRows.filter(r =>
+    (!status || r.status === status) &&
+    (!q || r.product_name.toLowerCase().includes(q) || r.category.toLowerCase().includes(q)));
+  document.getElementById("invBody").innerHTML = rows.map(r =>
+    `<tr><td>${r.product_name}</td><td>${r.category}</td><td class="num"><b>${r.stock_qty}</b></td><td class="num">${r.min_stock}</td>
+     <td class="num">${inr2(r.purchase_price)}</td><td class="num">${inr2(r.selling_price)}</td><td class="num">${r.units_sold}</td>
+     <td class="num">${inr(r.stock_value)}</td><td><span class="badge ${badgeFor(r.status)}">${r.status}</span></td>
+     <td><button class="btn secondary small" data-adjust="-1" data-id="${r.product_id}">−</button>
+         <button class="btn secondary small" data-adjust="1" data-id="${r.product_id}">+</button></td></tr>`).join("")
+    || `<tr><td colspan="10">No products match.</td></tr>`;
+  document.querySelectorAll("[data-adjust]").forEach(btn =>
+    btn.addEventListener("click", () => adjust(btn.dataset.id, Number(btn.dataset.adjust))));
+}
+
+async function adjust(productId, delta) {
+  try {
+    await api(`/api/inventory/${productId}/adjust`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delta }),
+    });
+    loadInventory();
+  } catch (e) { alert(e.message); }
+}
+
+async function loadInventory() {
+  const data = await api("/api/inventory");
+  invRows = data.rows;
+  const s = data.summary;
+  const kpi = (label, value) => `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+  document.getElementById("invKpis").innerHTML =
+    kpi("Total Products", s.total_products) + kpi("In Stock", s.in_stock) +
+    kpi("Low Stock", s.low_stock) + kpi("Out of Stock", s.out_of_stock) +
+    kpi("Stock Value (at cost)", inr(s.stock_value));
+  const alerts = data.rows.filter(r => r.status !== "In Stock");
+  document.getElementById("invAlert").innerHTML = alerts.length
+    ? `<div class="alert warn"><b>⚠ Reorder required for ${alerts.length} product(s):</b><ul>` +
+      alerts.map(r => `<li>${r.product_name} — ${r.stock_qty} in stock (minimum ${r.min_stock})</li>`).join("") + `</ul></div>`
+    : `<div class="alert ok">All products are above their minimum stock level.</div>`;
+  renderTable();
+}
+
+document.getElementById("statusFilter").addEventListener("change", renderTable);
+document.getElementById("invSearch").addEventListener("input", renderTable);
+loadInventory();
+</script>
+{% endblock %}

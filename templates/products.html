@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title%}Add Products{% endblock %}
+{% block content%}
+<div class="page-head">
+  <h2>Add Products</h2>
+  <p>Enter your catalogue. Each product is tied to your shop only.</p>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, message in messages %}
+      <div class="flash alert {{ 'ok' if category=='success' else 'error' if category=='danger' else 'info' }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+{% endwith %}
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Add New Product</h3>
+    <form id="addProductForm" class="form-grid">
+      <div class="field">
+        <label for="pName">Product Name <span style="color:var(--red-text);font-size:12px">*</span></label>
+        <input type="text" id="pName" name="product_name" required placeholder="e.g. Wireless Earbuds">
+      </div>
+      <div class="field">
+        <label for="pId">Product ID (optional)</label>
+        <input type="text" id="pId" name="product_id_code" placeholder="e.g. SKU-001">
+      </div>
+      <div class="field">
+        <label for="pCategory">Category</label>
+        <select id="pCategory" name="category_id" required>
+          <option value="">Select category</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="pPurchase">Purchase Price (₹)</label>
+        <input type="number" id="pPurchase" name="purchase_price" step="0.01" min="0" required placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="pSell">Selling Price (₹)</label>
+        <input type="number" id="pSell" name="selling_price" step="0.01" min="0" required placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="pUnit">Unit</label>
+        <input type="text" id="pUnit" name="unit" value="pcs" placeholder="pcs">
+      </div>
+      <div class="field">
+        <label for="pStock">Available Quantity</label>
+        <input type="number" id="pStock" name="stock_qty" min="0" value="0" placeholder="0">
+      </div>
+      <div class="field">
+        <label for="pMinStock">Minimum Stock Level</label>
+        <input type="number" id="pMinStock" name="min_stock" min="0" value="10" placeholder="10">
+      </div>
+      <div class="field full" style="margin-top:8px">
+        <button class="btn" type="submit">Add Product</button>
+      </div>
+    </form>
+    <div id="productMsg" style="margin-top:10px;font-size:13px"></div>
+  </div>
+
+  <div class="card">
+    <h3>Your Products <span class="badge blue" id="productCount"></span></h3>
+    <div class="table-wrap" style="max-height:420px;overflow-y:auto">
+      <table>
+        <thead>
+          <tr><th>Product</th><th>Category</th><th class="num">Purchase ₹</th><th class="num">Sell ₹</th><th class="num">Stock</th><th class="num">Min Stock</th><th class="num">Status</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="productBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let products = [];
+let cats = [];
+
+async function load() {
+  const [meta, prod] = await Promise.all([
+    api("/api/meta"), api("/api/products")
+  ]);
+  cats = meta.categories;
+  products = prod.rows;
+  const sel = document.getElementById("pCategory");
+  sel.innerHTML = '<option value="">Select category</option>';
+  cats.forEach(c => { const o = document.createElement("option"); o.value = c.category_id; o.textContent = c.category_name; sel.appendChild(o); });
+  document.getElementById("productCount").textContent = products.length;
+  renderTable();
+}
+
+function statusBadge(s) {
+  const cls = s === "Out of Stock" ? "red" : s === "Low Stock" ? "amber" : "green";
+  return `<span class="badge ${cls}">${s}</span>`;
+}
+
+function renderTable() {
+  document.getElementById("productBody").innerHTML = products.map(p => {
+    const status = p.stock_qty === 0 ? "Out of Stock" : p.stock_qty <= p.min_stock ? "Low Stock" : "In Stock";
+    return `<tr>
+      <td>${p.product_name} ${p.product_id_code ? '<span style="font-size:11px;color:var(--text-muted)">('+p.product_id_code+')</span>' : ''}</td>
+      <td>${p.category}</td>
+      <td class="num">${inr2(p.purchase_price)}</td>
+      <td class="num">${inr2(p.selling_price)}</td>
+      <td class="num"><b>${p.stock_qty}</b></td>
+      <td class="num">${p.min_stock}</td>
+      <td>${statusBadge(status)}</td>
+      <td>
+        <button class="btn secondary small" onclick="editProduct(${p.product_id})">Edit</button>
+        <button class="btn danger small" onclick="deleteProduct(${p.product_id})">Delete</button>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+async function addProduct(e) {
+  e.preventDefault();
+  const form = e.target;
+  const fd = new FormData(form);
+  const data = {
+    product_name: fd.get("product_name"),
+    product_id_code: fd.get("product_id_code") || null,
+    category_id: parseInt(fd.get("category_id")),
+    purchase_price: parseFloat(fd.get("purchase_price") || 0),
+    selling_price: parseFloat(fd.get("selling_price") || 0),
+    unit: fd.get("unit"),
+    stock_qty: parseInt(fd.get("stock_qty") || 0),
+    min_stock: parseInt(fd.get("min_stock") || 10),
+  };
+  try {
+    const res = await api("/api/products", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data) });
+    document.getElementById("productMsg").innerHTML = '<div class="flash alert ok">Product added.</div>';
+    form.reset();
+    load();
+  } catch (e) {
+    document.getElementById("productMsg").innerHTML = '<div class="flash alert error">'+e.message+'</div>';
+  }
+}
+
+async function editProduct(id) {
+  const p = products.find(x => x.product_id === id);
+  if (!p) return;
+  const name = prompt("New product name:", p.product_name);
+  if (name === null) return;
+  try {
+    await api("/api/products/" + id, { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ product_name: name }) });
+    load();
+  } catch (e) { alert(e.message); }
+}
+
+async function deleteProduct(id) {
+  if (!confirm("Archive this product?")) return;
+  try {
+    await api("/api/products/" + id, { method: "DELETE" });
+    load();
+  } catch (e) { alert(e.message); }
+}
+
+document.getElementById("addProductForm").addEventListener("submit", addProduct);
+load();
+</script>
+{% endblock %}

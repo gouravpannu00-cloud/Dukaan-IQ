@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}AI Business Assistant{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>AI Business Assistant</h2>
+  <p>Ask business questions — answers are computed live from the DukaanIQ database by a rule-based analytical assistant (no external AI service is configured).</p>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <div class="chips" id="chips">
+    {% for s in suggestions %}<button class="chip" type="button">{{ s }}</button>{% endfor %}
+  </div>
+  <div class="chat-box" id="chatBox">
+    <div class="msg bot">Hello {{ user.get('user_name', 'there') }}! I can analyse your sales, products, categories, customers and stock. Pick a suggested question above or type your own.</div>
+  </div>
+  <form class="chat-input" id="chatForm">
+    <input type="text" id="chatText" placeholder="e.g. Which category has the highest profit?" maxlength="500" autocomplete="off">
+    <button class="btn" type="submit">Ask</button>
+  </form>
+</div>
+<p class="note">The assistant matches your question to an analysis (revenue leaders, profit, monthly totals, low sellers, stock alerts, forecast…) and runs real SQL queries. It does not invent numbers.</p>
+{% endblock %}
+{% block scripts %}
+<script>
+const chatBox = document.getElementById("chatBox");
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function addMsg(text, who) {
+  const div = document.createElement("div");
+  div.className = "msg " + who;
+  div.innerHTML = esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+  return div;
+}
+
+function renderTable(div, rows) {
+  if (!rows || !rows.length) return;
+  const keys = Object.keys(rows[0]);
+  const head = keys.map(k => `<th>${esc(k)}</th>`).join("");
+  const body = rows.map(r => "<tr>" + keys.map(k => {
+    const v = r[k];
+    const cell = (typeof v === "number" && /revenue|profit|spend|margin|value/i.test(k)) ? inr(v) : esc(v);
+    return `<td>${cell}</td>`;
+  }).join("") + "</tr>").join("");
+  div.innerHTML += `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+async function ask(question) {
+  if (!question.trim()) return;
+  addMsg(question, "user");
+  const thinking = addMsg("Analysing the database…", "bot");
+  try {
+    const data = await api("/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    thinking.innerHTML = "";
+    addMsg(data.answer, "bot");
+    renderTable(chatBox.lastElementChild, data.rows);
+  } catch (e) {
+    thinking.textContent = "Sorry, I couldn't answer that: " + e.message;
+  }
+}
+
+document.getElementById("chatForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = document.getElementById("chatText");
+  ask(input.value);
+  input.value = "";
+  input.focus();
+});
+document.querySelectorAll("#chips .chip").forEach(chip =>
+  chip.addEventListener("click", () => ask(chip.textContent.trim())));
+</script>
+{% endblock %}

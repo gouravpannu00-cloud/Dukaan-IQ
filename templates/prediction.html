@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Sales Prediction{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Sales Prediction</h2>
+  <p>Scikit-learn forecasting model trained on historical daily revenue (7-day rolling average). Forecasts are saved to the <code>sales_forecasts</code> table.</p>
+</div>
+
+<div id="predAlert"></div>
+<div class="kpi-grid" id="predKpis"></div>
+
+<div class="card" style="margin-bottom:16px">
+  <h3>Historical vs Predicted Revenue</h3>
+  <p class="sub">Solid line: 7-day rolling average of actual daily revenue. Dashed: forecast for the next 30 days with 95% confidence band.</p>
+  <div style="height:360px"><canvas id="forecastChart"></canvas></div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Model Evaluation</h3>
+    <div class="table-wrap">
+      <table>
+        <tbody id="metricsBody"></tbody>
+      </table>
+    </div>
+    <p class="note" style="margin-top:12px" id="modelNote"></p>
+  </div>
+  <div class="card">
+    <h3>Next 30 Days Forecast</h3>
+    <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+      <table>
+        <thead><tr><th>Date</th><th class="num">Predicted</th><th class="num">Lower</th><th class="num">Upper</th></tr></thead>
+        <tbody id="forecastBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<button class="btn secondary" id="refreshBtn" type="button">↻ Retrain model</button>
+<p class="note" style="margin-top:14px" id="limitations"></p>
+{% endblock %}
+{% block scripts %}
+<script>
+async function loadForecast(refresh) {
+  const data = await api("/api/forecast" + (refresh ? "?refresh=1" : ""));
+  const alertBox = document.getElementById("predAlert");
+  if (data.status !== "ok") {
+    alertBox.innerHTML = `<div class="alert warn">${esc(data.message || "Not enough data to train the forecasting model yet.")}</div>`;
+    return;
+  }
+  alertBox.innerHTML = "";
+  const m = data.metrics;
+  const kpi = (label, value) => `<div class="card kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+  document.getElementById("predKpis").innerHTML =
+    kpi("Next 7 Days Revenue", inr(data.next_7_days_total)) +
+    kpi("Next 30 Days Revenue", inr(data.next_30_days_total)) +
+    kpi("MAE (hold-out)", inr(m.mae)) +
+    kpi("RMSE (hold-out)", inr(m.rmse)) +
+    kpi("R² Score", Number(m.r2).toFixed(3));
+
+  const hist = data.rolling, fc = data.forecast;
+  const labels = hist.map(r => r.date).concat(fc.map(r => r.date));
+  const histData = hist.map(r => r.revenue).concat(fc.map(() => null));
+  const fcData = hist.map(() => null).concat(fc.map(r => r.predicted_revenue));
+  // bridge the gap between history and forecast
+  if (hist.length && fc.length) fcData[hist.length - 1] = hist[hist.length - 1].revenue;
+  const upper = hist.map(() => null).concat(fc.map(r => r.upper_bound));
+  const lower = hist.map(() => null).concat(fc.map(r => r.lower_bound));
+  makeChart("forecastChart", {
+    type: "line",
+    data: { labels, datasets: [
+      { label: "Upper 95%", data: upper, borderColor: "transparent", pointRadius: 0, fill: "+1" },
+      { label: "Lower 95%", data: lower, borderColor: "transparent", backgroundColor: "rgba(245,158,11,.14)", pointRadius: 0, fill: false },
+      { label: "Actual (7-day avg)", data: histData, borderColor: "#2f6fed", tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+      { label: "Forecast", data: fcData, borderColor: "#f59e0b", borderDash: [6, 4], tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+    ]},
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      plugins: { tooltip: { callbacks: { label: c => c.parsed.y == null ? "" : " " + c.dataset.label + ": " + inr(c.parsed.y) } } },
+      scales: { y: { ticks: { callback: v => "₹" + (v/1000).toFixed(0) + "k" } }, x: { ticks: { maxTicksLimit: 12 } } } },
+  });
+
+  document.getElementById("metricsBody").innerHTML =
+    `<tr><td>Model</td><td>${data.model}</td></tr>` +
+    `<tr><td>Mean Absolute Error</td><td>${inr(m.mae)}</td></tr>` +
+    `<tr><td>Root Mean Squared Error</td><td>${inr(m.rmse)}</td></tr>` +
+    `<tr><td>R² Score</td><td>${Number(m.r2).toFixed(3)}</td></tr>` +
+    `<tr><td>Training days</td><td>${m.train_days}</td></tr>` +
+    `<tr><td>Hold-out test days</td><td>${m.test_days}</td></tr>`;
+  document.getElementById("modelNote").textContent =
+    "Metrics are computed on the last 20% of days, which the model never saw during training. R² near 0.3–0.5 is typical for noisy daily retail revenue.";
+  document.getElementById("limitations").textContent = "Limitations: " + (data.limitations || "");
+  document.getElementById("forecastBody").innerHTML = fc.map(r =>
+    `<tr><td>${r.date}</td><td class="num">${inr(r.predicted_revenue)}</td><td class="num">${inr(r.lower_bound)}</td><td class="num">${inr(r.upper_bound)}</td></tr>`).join("");
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+document.getElementById("refreshBtn").addEventListener("click", () => loadForecast(true));
+loadForecast(false);
+</script>
+{% endblock %}

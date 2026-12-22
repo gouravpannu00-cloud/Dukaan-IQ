@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Expenses{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Expenses</h2>
+  <p>Track your business expenses. Every entry is scoped to your shop only.</p>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, message in messages %}
+      <div class="flash alert {{ 'ok' if category=='success' else 'error' if category=='danger' else 'info' }}">{{ message }}</div>
+    {% endfor %}
+  {% endif %}
+{% endwith %}
+
+<div id="expMsg"></div>
+
+<div class="grid-2">
+  <div class="card">
+    <h3>Add Expense</h3>
+    <form id="addExpenseForm" class="form-grid">
+      <div class="field">
+        <label for="eCategory">Expense Category <span style="color:var(--red-text);font-size:12px">*</span></label>
+        <select id="eCategory" name="expense_category" required>
+          <option value="">Select category</option>
+          <option>Rent</option>
+          <option>Utilities</option>
+          <option>Salaries</option>
+          <option>Inventory</option>
+          <option>Marketing</option>
+          <option>Transport</option>
+          <option>Maintenance</option>
+          <option>Other</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label for="eDescription">Description <span style="color:var(--red-text);font-size:12px">*</span></label>
+        <input type="text" id="eDescription" name="description" required placeholder="e.g. Monthly shop rent">
+      </div>
+      <div class="field">
+        <label for="eAmount">Amount (₹) <span style="color:var(--red-text);font-size:12px">*</span></label>
+        <input type="number" id="eAmount" name="amount" step="0.01" min="0" required placeholder="0.00">
+      </div>
+      <div class="field">
+        <label for="eDate">Expense Date</label>
+        <input type="date" id="eDate" name="expense_date" required value="{{ today }}">
+      </div>
+      <div class="field full" style="margin-top:8px">
+        <button class="btn" type="submit">Add Expense</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Expense Filters</h3>
+    <div class="form-grid" style="gap:8px">
+      <div class="field">
+        <label>From</label>
+        <input type="date" id="eStart">
+      </div>
+      <div class="field">
+        <label>To</label>
+        <input type="date" id="eEnd">
+      </div>
+      <div class="field">
+        <label>Category</label>
+        <select id="eCatFilter"><option value="">All categories</option></select>
+      </div>
+      <div class="field full">
+        <button class="btn secondary small" id="eFilterBtn" type="button">Apply Filters</button>
+        <button class="btn ghost small" id="eResetBtn" type="button">Reset</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Your Expenses <span class="badge blue" id="expenseCount"></span></h3>
+  <div class="table-wrap" style="max-height:520px;overflow-y:auto">
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Category</th><th>Description</th><th class="num">Amount (₹)</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="expenseBody"></tbody>
+    </table>
+  </div>
+  <div class="kpi-grid" style="margin-top:16px">
+    <div class="card kpi">
+      <div class="label">Total Expenses</div>
+      <div class="value" id="expenseTotal">₹0</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let expenses = [];
+let cats = new Set();
+
+async function load() {
+  try {
+    const data = await api("/api/expenses");
+    expenses = data.rows;
+    cats = new Set(expenses.map(e => e.expense_category));
+    renderFilters();
+    renderTable();
+    updateTotals();
+  } catch (e) {
+    document.getElementById("expMsg").innerHTML = '<div class="flash alert error">Failed to load expenses: ' + e.message + '</div>';
+  }
+}
+
+function renderFilters() {
+  const sel = document.getElementById("eCatFilter");
+  const html = ['<option value="">All categories</option>'];
+  [...cats].sort().forEach(c => html.push('<option value="' + esc(c) + '">' + esc(c) + '</option>'));
+  sel.innerHTML = html.join("");
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function renderTable() {
+  const start = document.getElementById("eStart").value;
+  const end = document.getElementById("eEnd").value;
+  const cat = document.getElementById("eCatFilter").value;
+  const rows = expenses.filter(e =>
+    (!start || e.expense_date >= start) &&
+    (!end || e.expense_date <= end) &&
+    (!cat || e.expense_category === cat));
+  document.getElementById("expenseBody").innerHTML = rows.map(e =>
+    `<tr>
+      <td>${e.expense_date}</td>
+      <td>${esc(e.expense_category)}</td>
+      <td>${esc(e.description)}</td>
+      <td class="num">${inr2(e.amount)}</td>
+      <td><button class="btn danger small" onclick="deleteExpense(${e.expense_id})">Delete</button></td>
+    </tr>`).join("")
+    || `<tr><td colspan="5">No expenses match.</td></tr>`;
+  document.getElementById("expenseCount").textContent = rows.length;
+}
+
+function updateTotals() {
+  const total = expenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+  document.getElementById("expenseTotal").textContent = inr2(total);
+}
+
+async function addExpense(e) {
+  e.preventDefault();
+  const form = e.target;
+  const fd = new FormData(form);
+  const data = {
+    expense_category: fd.get("expense_category"),
+    description: fd.get("description"),
+    amount: parseFloat(fd.get("amount") || 0),
+    expense_date: fd.get("expense_date"),
+  };
+  if (!data.expense_category || !data.description || !data.amount) {
+    document.getElementById("expMsg").innerHTML = '<div class="flash alert error">All fields are required.</div>';
+    return;
+  }
+  try {
+    await api("/api/expenses", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data) });
+    document.getElementById("expMsg").innerHTML = '<div class="flash alert ok">Expense added.</div>';
+    form.reset();
+    document.getElementById("eDate").value = new Date().toISOString().split("T")[0];
+    load();
+  } catch (err) {
+    document.getElementById("expMsg").innerHTML = '<div class="flash alert error">' + err.message + '</div>';
+  }
+}
+
+async function deleteExpense(id) {
+  if (!confirm("Delete this expense?")) return;
+  try {
+    await api("/api/expenses/" + id, { method: "DELETE" });
+    load();
+  } catch (err) { alert(err.message); }
+}
+
+document.getElementById("addExpenseForm").addEventListener("submit", addExpense);
+document.getElementById("eFilterBtn").addEventListener("click", renderTable);
+document.getElementById("eResetBtn").addEventListener("click", () => {
+  document.getElementById("eStart").value = "";
+  document.getElementById("eEnd").value = "";
+  document.getElementById("eCatFilter").value = "";
+  renderTable();
+});
+const today = new Date().toISOString().split("T")[0];
+document.getElementById("eDate").value = today;
+load();
+</script>
+{% endblock %}
